@@ -44,6 +44,11 @@ Every binding identifies an exact ADRP record by:
 An Intent binding means the Structure claims to implement that record. It does
 not independently prove the record is active or authoritative.
 
+Structure pins are optional. When supplied with a scoped ADRP resolution,
+manifest compilation includes all its active bindings and verifies any
+explicit Structure pins against them. This does not modify the Structure
+record or confer approval to execute.
+
 ## Structural model
 
 Actors identify people, teams, organisations, agents, or systems. Elements

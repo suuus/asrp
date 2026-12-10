@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import Any
 
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 RECORD_SCHEMA_VERSION = "ape-structure-record/v1"
 MANIFEST_SCHEMA_VERSION = "isee-execution-manifest/v1"
 ADRP_SCHEMA_VERSION = "ape-decision-record/v1"
+ADRP_RESOLUTION_SCHEMA_VERSION = "adrp-resolution/v1"
 STRUCTURE_ID = re.compile(r"^STR-[A-Z0-9][A-Z0-9-]{1,62}$")
 DECISION_ID = re.compile(r"^[A-Z][A-Z0-9-]{2,63}$")
 SHA256 = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -665,8 +666,50 @@ def verify_artifacts(record: dict[str, Any], root: Path) -> list[dict[str, Any]]
     return results
 
 
+def resolved_intent_bindings(
+    resolution: dict[str, Any], scope: str, as_of: datetime, pins: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    fail(resolution.get("schema_version") == ADRP_RESOLUTION_SCHEMA_VERSION, "expected an ADRP resolution")
+    fail(not resolution.get("errors"), "ADRP resolution contains errors")
+    scopes = resolution.get("requested_scopes")
+    fail(
+        isinstance(scopes, list) and len(scopes) == 1 and isinstance(scopes[0], str)
+        and normalise_scope(scopes[0]) == normalise_scope(scope),
+        "ADRP resolution must match the manifest scope",
+    )
+    fail(timestamp(resolution.get("as_of"), "ADRP resolution as_of") == as_of,
+         "ADRP resolution must match the manifest compilation time")
+    active = resolution.get("active")
+    fail(isinstance(active, list) and active, "no active ADRP Intent in the resolution")
+    fields = ("decision_id", "record_id", "record_version", "record_fingerprint")
+    bindings = {}
+    for item in active:
+        fail(isinstance(item, dict), "ADRP active entries must be objects")
+        binding = {field: item.get(field) for field in fields}
+        validate_intent_binding(binding, "resolved ADRP binding")
+        decision = binding["decision_id"]
+        fail(decision not in bindings, f"duplicate active ADRP decision: {decision}")
+        bindings[decision] = binding
+    stale = sorted({
+        f"{pin['decision_id']} v{pin['record_version']}"
+        for pin in pins if bindings.get(pin["decision_id"]) != pin
+    })
+    fail(
+        not stale,
+        "exact ASRP Intent pins not active in this scope: " + ", ".join(stale)
+        + "; ask the Structure owner to review these pins",
+    )
+    return [bindings[decision] for decision in sorted(bindings)]
+
+
 def command_compile(args: argparse.Namespace) -> dict[str, Any]:
-    as_of = timestamp(args.as_of, "as_of") if args.as_of else datetime.now(timezone.utc)
+    intent = read_json(Path(args.intent_resolution)) if args.intent_resolution else None
+    if args.as_of:
+        as_of = timestamp(args.as_of, "as_of")
+    elif intent is not None:
+        as_of = timestamp(intent.get("as_of"), "ADRP resolution as_of")
+    else:
+        as_of = datetime.now(timezone.utc)
     assert as_of is not None
     resolution = resolve_records(args.paths, args.scope, as_of)
     fail(resolution["active"], "no active Structure records resolved")
@@ -679,7 +722,7 @@ def command_compile(args: argparse.Namespace) -> dict[str, Any]:
     ]
     fail(entries, f"entry point not found: {args.entry_point}")
     fail(len(entries) == 1, f"entry point is ambiguous: {args.entry_point}")
-    selected_record, entry = entries[0]
+    _, entry = entries[0]
     element_ids = set(entry["element_refs"])
     pending = list(element_ids)
     element_map = {
@@ -725,18 +768,22 @@ def command_compile(args: argparse.Namespace) -> dict[str, Any]:
         for policy in gate["policy_refs"]
         if policy in artifacts_by_path
     )
-    intent_bindings = {
+    pins = {
         (item["decision_id"], item["record_id"], item["record_version"], item["record_fingerprint"]): item
         for record in records
         for item in record["intent_bindings"]
     }
+    intent_bindings = (
+        resolved_intent_bindings(intent, args.scope, as_of, list(pins.values()))
+        if intent is not None else [pins[key] for key in sorted(pins)]
+    )
     structure_bindings = [structure_binding(record) for record in records]
     base = {
         "schema_version": MANIFEST_SCHEMA_VERSION,
         "manifest_id": str(uuid.UUID(int=0)),
         "compiled_at": as_of.isoformat().replace("+00:00", "Z"),
         "scope": args.scope,
-        "intent_bindings": [intent_bindings[key] for key in sorted(intent_bindings)],
+        "intent_bindings": intent_bindings,
         "structure_bindings": sorted(structure_bindings, key=lambda item: item["structure_id"]),
         "entry_point": entry,
         "elements": selected_elements,
@@ -861,6 +908,7 @@ def parser() -> argparse.ArgumentParser:
     compile_parser.add_argument("--scope", required=True)
     compile_parser.add_argument("--entry-point", required=True)
     compile_parser.add_argument("--as-of")
+    compile_parser.add_argument("--intent-resolution", help="Include scoped, active ADRP Intent and check exact Structure pins")
     compile_parser.add_argument("--output", required=True)
     return root
 

@@ -66,6 +66,12 @@ fingerprints, selected elements, gates, artifacts, and Evidence requirements.
 It is the contract ordinary Copilot instructions and automated execution agents
 consume.
 
+For governed work, use `isee preflight`. It supplies a scoped ADRP resolution
+to `asrp compile --intent-resolution`; the manifest includes all active
+Intent in that resolution without changing Structure records. Explicit ASRP
+pins must still match exactly. Standalone compilation without a resolution
+keeps the existing explicit-pin behavior.
+
 ## Documentation
 
 - [Standard](docs/STANDARD.md)
@@ -76,7 +82,7 @@ consume.
 
 ## Status
 
-ASRP `0.1.0` is alpha. Fingerprints provide local integrity but do not prove
+ASRP `0.2.0` is alpha. Fingerprints provide local integrity but do not prove
 architecture fitness, policy correctness, ownership consent, or permission to
 execute.
 

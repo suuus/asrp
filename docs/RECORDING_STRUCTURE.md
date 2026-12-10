@@ -25,9 +25,10 @@ observed Evidence.
 4. Hash and reference those artifacts.
 5. Record actors, elements, gates, and entry points.
 6. Define Evidence obligations.
-7. Bind exact ADRP records using `asrp bind-intent`.
+7. Pin exact ADRP records with `asrp bind-intent` only for deliberate
+   implementation dependencies. For routine rules, use scoped ISEE preflight.
 8. Validate and verify artifacts.
-9. Compile the execution manifest.
+9. Compile the execution manifest through ISEE preflight for governed work.
 10. Review Structure when Evidence or architecture drift invalidates it.
 
 ## Safety questions

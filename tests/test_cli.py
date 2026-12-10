@@ -3,6 +3,7 @@ import io
 import json
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
 from asrp import cli
@@ -50,6 +51,57 @@ class CliTest(unittest.TestCase):
             manifest = json.loads(first.read_text(encoding="utf-8"))
             self.assertEqual(manifest["schema_version"], cli.MANIFEST_SCHEMA_VERSION)
             self.assertEqual(len(manifest["evidence_requirements"]), 1)
+
+    def test_compile_includes_scoped_intent_without_rewriting_structure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output, resolution, source = (root / name for name in ("manifest.json", "intent.json", "structure.json"))
+            structure = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+            pinned = {
+                "decision_id": "ADR-PINNED", "record_id": str(uuid.uuid4()), "record_version": 1,
+                "record_fingerprint": "sha256:" + "a" * 64,
+            }
+            structure["intent_bindings"] = [pinned]
+            extra = {**pinned, "decision_id": "ADR-EXTRA", "record_id": str(uuid.uuid4())}
+            moment = "2026-10-02T14:00:00Z"
+            declared = {
+                "schema_version": "adrp-resolution/v1", "requested_scopes": ["production deployments"],
+                "as_of": moment, "active": [pinned, {**extra, "title": "Add a rule"}], "errors": [],
+            }
+            source.write_text(json.dumps(structure))
+            resolution.write_text(json.dumps(declared))
+            args = [
+                "compile", str(source), "--scope", "production deployments", "--entry-point",
+                "production-deployment", "--as-of", moment, "--intent-resolution", str(resolution),
+                "--output", str(output),
+            ]
+            code, _, stderr = self.invoke(args)
+            self.assertEqual(code, 0, stderr)
+            manifest = json.loads(output.read_text())
+            self.assertEqual(manifest["intent_bindings"], sorted([extra, pinned], key=lambda item: item["decision_id"]))
+            self.assertEqual(json.loads(source.read_text()), structure)
+            self.assertEqual(self.invoke(["validate", str(output)])[0], 0)
+
+            output.unlink()
+            updated = {**pinned, "record_version": 2, "record_id": str(uuid.uuid4())}
+            for changes, error in [
+                ({"active": [updated, extra]}, "exact ASRP Intent pins not active"),
+                ({"requested_scopes": ["somewhere else"]}, "match the manifest scope"),
+                ({"as_of": "2026-10-03T14:00:00Z"}, "match the manifest compilation time"),
+            ]:
+                with self.subTest(changes=changes):
+                    resolution.write_text(json.dumps({**declared, **changes}))
+                    code, _, stderr = self.invoke(args)
+                    self.assertEqual(code, 2)
+                    self.assertIn(error, stderr)
+                    self.assertFalse(output.exists())
+            structure["intent_bindings"] = []
+            source.write_text(json.dumps(structure))
+            resolution.write_text(json.dumps({**declared, "active": [updated, extra]}))
+            index = args.index("--as-of")
+            code, _, stderr = self.invoke(args[:index] + args[index + 2:])
+            self.assertEqual(code, 0, stderr)
+            self.assertIn(updated, json.loads(output.read_text())["intent_bindings"])
 
     def test_tamper_detected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
