@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 RECORD_SCHEMA_VERSION = "ape-structure-record/v1"
 MANIFEST_SCHEMA_VERSION = "isee-execution-manifest/v1"
 ADRP_SCHEMA_VERSION = "ape-decision-record/v1"
@@ -1089,14 +1089,12 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     commands = root.add_subparsers(dest="command", required=True)
 
-    validate = commands.add_parser("validate")
-    validate.add_argument("path")
-
-    fingerprint_parser = commands.add_parser("fingerprint")
-    fingerprint_parser.add_argument("path")
-
-    inspect_parser = commands.add_parser("inspect")
-    inspect_parser.add_argument("path")
+    for name in ("validate", "fingerprint", "inspect"):
+        record_parser = commands.add_parser(name)
+        # `--target` matches the adrp spelling, so either form works.
+        target = record_parser.add_mutually_exclusive_group(required=True)
+        target.add_argument("path", nargs="?")
+        target.add_argument("--target", dest="target_path", metavar="PATH")
 
     bind = commands.add_parser("bind-intent")
     bind.add_argument("record")
@@ -1146,7 +1144,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command in {"validate", "fingerprint", "inspect"}:
-            value = read_json(Path(args.path))
+            value = read_json(Path(args.path or args.target_path))
             summary = inspect(value)
             if args.command == "validate":
                 emit({"valid": True, "kind": summary["kind"], "fingerprint": fingerprint(value)})

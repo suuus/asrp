@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 - 2026-12-13
+
+- `asrp validate`, `asrp fingerprint` and `asrp inspect` also accept
+  `--target PATH`, the same spelling as `adrp`, so agents that use the ADRP
+  form no longer fail.
+
 ## 0.2.1 - 2026-12-13
 
 - Add `asrp new` to scaffold a draft Structure with an owner, repository

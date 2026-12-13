@@ -31,6 +31,13 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0, stderr)
         self.assertEqual(json.loads(stdout)["structure_id"], "STR-PRODUCTION-DEPLOYMENT")
 
+    def test_record_commands_accept_target_option(self) -> None:
+        positional = self.invoke(["fingerprint", str(EXAMPLE)])
+        self.assertEqual(self.invoke(["fingerprint", "--target", str(EXAMPLE)]), positional)
+        self.assertEqual(self.invoke(["validate", "--target", str(EXAMPLE)])[0], 0)
+        with self.assertRaises(SystemExit):
+            self.invoke(["inspect", str(EXAMPLE), "--target", str(EXAMPLE)])
+
     def test_compile_is_deterministic(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             first = Path(directory) / "first.json"
