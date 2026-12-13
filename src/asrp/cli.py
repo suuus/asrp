@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import uuid
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 RECORD_SCHEMA_VERSION = "ape-structure-record/v1"
 MANIFEST_SCHEMA_VERSION = "isee-execution-manifest/v1"
 ADRP_SCHEMA_VERSION = "ape-decision-record/v1"
@@ -868,6 +869,217 @@ def inspect(value: dict[str, Any]) -> dict[str, Any]:
     raise StructureError(f"unsupported schema_version: {value.get('schema_version')!r}")
 
 
+SHELL_OPERATORS = {"|", "||", "&", "&&", ";", ">", ">>", "<", "<<", "2>", "2>&1"}
+GATE_SCRIPT_TEMPLATE = '''#!/usr/bin/env python3
+"""ISEE gate {gate_id}: run a fixed command without a shell and report JSON."""
+
+import json
+import subprocess
+import sys
+
+COMMAND = {command}
+
+
+def tail(value: str, limit: int = 4000) -> str:
+    return value[-limit:]
+
+
+def main() -> int:
+    try:
+        process = subprocess.run(
+            COMMAND, stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, errors="replace", check=False,
+        )
+    except OSError as exc:
+        print(json.dumps({{"passed": False, "command": COMMAND, "exit_code": None, "error": str(exc)}}))
+        return 1
+    passed = process.returncode == 0
+    print(json.dumps({{
+        "passed": passed,
+        "command": COMMAND,
+        "exit_code": process.returncode,
+        "stdout_tail": tail(process.stdout),
+        "stderr_tail": tail(process.stderr),
+    }}))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+
+def slug(value: str) -> str:
+    result = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
+    fail(bool(result), f"cannot derive an identifier from {value!r}")
+    return result
+
+
+def gate_argv(command: str) -> list[str]:
+    try:
+        argv = shlex.split(command)
+    except ValueError as exc:
+        raise StructureError(f"--gate-command is not a valid command: {exc}") from exc
+    fail(bool(argv), "--gate-command must not be empty")
+    fail(
+        not any(token in SHELL_OPERATORS or "$(" in token or "`" in token for token in argv),
+        "--gate-command must be one shell-free command (no pipes, redirection, chaining, or substitution)",
+    )
+    return argv
+
+
+def command_new(args: argparse.Namespace) -> dict[str, Any]:
+    fail(STRUCTURE_ID.fullmatch(args.structure_id) is not None, "--structure-id must match STR-[A-Z0-9-]")
+    gate_id = slug(args.gate)
+    fail(gate_id == args.gate, f"--gate must be a lowercase identifier such as {gate_id}")
+    entry_id = slug(args.entry_point)
+    fail(entry_id == args.entry_point, f"--entry-point must be a lowercase identifier such as {entry_id}")
+    output = Path(args.output)
+    fail(not output.exists(), f"refusing to overwrite: {output}")
+    root = Path(args.artifact_root).resolve()
+    script_relative = Path(args.gate_script or f"scripts/{gate_id}")
+    fail(
+        not script_relative.is_absolute() and ".." not in script_relative.parts,
+        "--gate-script must be a relative path inside the artifact root",
+    )
+    script = root / script_relative
+    created_script = False
+    if script.exists():
+        fail(script.is_file() and os.access(script, os.X_OK), f"gate script must be an executable file: {script}")
+    else:
+        fail(args.gate_command is not None, f"gate script {script_relative} does not exist; pass --gate-command")
+        argv = gate_argv(args.gate_command)
+        script.parent.mkdir(parents=True, exist_ok=True)
+        content = GATE_SCRIPT_TEMPLATE.format(gate_id=gate_id, command=json.dumps(argv))
+        descriptor = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o755)
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+        script.chmod(0o755)
+        created_script = True
+    script_path = script_relative.as_posix()
+    actor_id = slug(args.owner)
+    gate_name = gate_id.replace("-", " ").capitalize()
+    requirement_id = f"{gate_id}-assessment"
+    scopes = list(dict.fromkeys(args.scope))
+    record = {
+        "schema_version": RECORD_SCHEMA_VERSION,
+        "structure_id": args.structure_id,
+        "record_id": str(uuid.uuid4()),
+        "record_version": 1,
+        "status": "draft",
+        "title": args.title,
+        "description": (
+            f"Repository development for {', '.join(scopes)}: {args.owner} owns the repository, "
+            f"and the blocking {gate_id} gate runs ./{script_path} before work is accepted."
+        ),
+        "scope": scopes,
+        "intent_bindings": [],
+        "actors": [{"actor_id": actor_id, "actor_type": "team", "name": args.owner, "uri": None}],
+        "elements": [
+            {
+                "element_id": "repository",
+                "element_type": "component",
+                "name": "Repository",
+                "description": f"The source repository for {', '.join(scopes)}.",
+                "owner_refs": [actor_id],
+                "artifact_refs": [],
+                "depends_on": [gate_id],
+                "properties": {},
+            },
+            {
+                "element_id": gate_id,
+                "element_type": "control-gate",
+                "name": gate_name,
+                "description": f"Runs ./{script_path}; it passes only when the wrapped command exits 0.",
+                "owner_refs": [actor_id],
+                "artifact_refs": [script_path],
+                "depends_on": [],
+                "properties": {"isee_check": f"./{script_path}"},
+            },
+        ],
+        "gates": [
+            {
+                "gate_id": gate_id,
+                "name": gate_name,
+                "mode": "blocking",
+                "element_refs": [gate_id],
+                "policy_refs": [],
+            }
+        ],
+        "entry_points": [
+            {
+                "entry_point_id": entry_id,
+                "name": entry_id.replace("-", " ").capitalize(),
+                "runner": args.runner,
+                "command": None,
+                "element_refs": ["repository"],
+                "required_gates": [gate_id],
+            }
+        ],
+        "evidence_requirements": [
+            {
+                "requirement_id": requirement_id,
+                "evidence_type": "assessment",
+                "subject": gate_id,
+                "required_results": ["passed"],
+                "artifact_roles": ["report"],
+                "criteria_refs": [],
+                "gate_refs": [gate_id],
+            }
+        ],
+        "artifacts": [
+            {
+                "name": f"{gate_name} gate script",
+                "path": script_path,
+                "media_type": "text/x-python",
+                "digest": digest_file(script),
+                "role": "control",
+            }
+        ],
+        "relationships": {"depends_on": [], "supersedes": []},
+        "lifecycle": {"effective_from": None, "review_by": None, "expires_at": None, "drift_triggers": []},
+        "integrity": {"record_fingerprint": None},
+    }
+    validate_record(record)
+    atomic_create(output, record)
+    return {
+        "created": str(output),
+        "status": "draft",
+        "structure_id": args.structure_id,
+        "gate_script": script_path,
+        "gate_script_created": created_script,
+        "isee_check": f"./{script_path}",
+        "entry_point": entry_id,
+        "gate_id": gate_id,
+        "evidence_requirement_id": requirement_id,
+        "fingerprint": fingerprint(record),
+        "next": "a human reviews the draft and runs `asrp activate --target <draft> --output .github/structures/<name>.json`",
+    }
+
+
+def command_activate(args: argparse.Namespace) -> dict[str, Any]:
+    record = read_json(Path(args.target))
+    validate_record(record)
+    fail(record["status"] == "draft", f"only draft records can be activated; status is {record['status']}")
+    output = Path(args.output)
+    fail(not output.exists(), f"refusing to overwrite: {output}")
+    record["status"] = "effective"
+    record["lifecycle"]["effective_from"] = (
+        datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    )
+    record["integrity"]["record_fingerprint"] = None
+    record["integrity"]["record_fingerprint"] = fingerprint(record)
+    validate_record(record)
+    atomic_create(output, record)
+    return {
+        "path": str(output),
+        "structure_id": record["structure_id"],
+        "status": "effective",
+        "effective_from": record["lifecycle"]["effective_from"],
+        "fingerprint": record["integrity"]["record_fingerprint"],
+    }
+
+
 def emit(value: dict[str, Any]) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
 
@@ -910,6 +1122,23 @@ def parser() -> argparse.ArgumentParser:
     compile_parser.add_argument("--as-of")
     compile_parser.add_argument("--intent-resolution", help="Include scoped, active ADRP Intent and check exact Structure pins")
     compile_parser.add_argument("--output", required=True)
+
+    new = commands.add_parser("new", help="scaffold a draft Structure with one blocking ISEE-runnable gate")
+    new.add_argument("--structure-id", required=True, help="STR-... identifier")
+    new.add_argument("--title", required=True)
+    new.add_argument("--scope", action="append", required=True, help="repeatable")
+    new.add_argument("--owner", required=True, help="owning team name")
+    new.add_argument("--entry-point", default="repository-development")
+    new.add_argument("--runner", default="copilot-cli")
+    new.add_argument("--gate", required=True, help="blocking gate identifier, such as unit-tests")
+    new.add_argument("--gate-command", help="shell-free command the generated gate script runs")
+    new.add_argument("--gate-script", help="relative gate script path (default scripts/<gate>)")
+    new.add_argument("--artifact-root", default=".")
+    new.add_argument("--output", required=True)
+
+    activate = commands.add_parser("activate", help="human step: make a reviewed draft effective")
+    activate.add_argument("--target", required=True)
+    activate.add_argument("--output", required=True)
     return root
 
 
@@ -941,6 +1170,10 @@ def main(argv: list[str] | None = None) -> int:
             emit(command_graph(args))
         elif args.command == "compile":
             emit(command_compile(args))
+        elif args.command == "new":
+            emit(command_new(args))
+        elif args.command == "activate":
+            emit(command_activate(args))
         else:
             raise StructureError(f"unsupported command: {args.command}")
     except StructureError as exc:

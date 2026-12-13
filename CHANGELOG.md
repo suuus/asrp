@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 - 2026-12-13
+
+- Add `asrp new` to scaffold a draft Structure with an owner, repository
+  component, blocking ISEE-runnable control gate, entry point, Evidence
+  requirement, and a digest-pinned, shell-free gate script.
+- Add `asrp activate`, the human step that writes an effective, fingerprinted
+  copy of a reviewed draft.
+- Direct agents to scaffold with the CLI instead of reading package source.
+
 ## 0.2.0 - 2026-12-10
 
 - Compile all active Intent from an ADRP resolution for the same scope and

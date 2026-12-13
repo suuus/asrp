@@ -1,6 +1,8 @@
 import contextlib
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -148,6 +150,92 @@ class CliTest(unittest.TestCase):
             )
             self.assertEqual(code, 2)
             self.assertIn("artifact verification failed", stderr)
+
+    def scaffold(self, root: Path, command: str) -> tuple[int, str, str]:
+        return self.invoke([
+            "new", "--structure-id", "STR-CUSTOMER-PLATFORM", "--title", "Customer platform",
+            "--scope", "customer platform account operations", "--owner", "Customer Platform team",
+            "--gate", "unit-tests", "--gate-command", command,
+            "--artifact-root", str(root), "--output", str(root / "draft.json"),
+        ])
+
+    def test_new_scaffolds_isee_runnable_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            code, stdout, stderr = self.scaffold(root, f"{sys.executable} -c pass")
+            self.assertEqual(code, 0, stderr)
+            self.assertEqual(json.loads(stdout)["isee_check"], "./scripts/unit-tests")
+            draft = root / "draft.json"
+            record = json.loads(draft.read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "draft")
+            self.assertEqual(record["actors"][0]["actor_id"], "customer-platform-team")
+            code, _, stderr = self.invoke(["verify", str(draft), "--artifact-root", str(root)])
+            self.assertEqual(code, 0, stderr)
+            script = root / "scripts/unit-tests"
+            process = subprocess.run([str(script)], cwd=root, capture_output=True, text=True, check=False)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertIs(json.loads(process.stdout)["passed"], True)
+
+            record["status"] = "effective"
+            effective = root / "effective.json"
+            effective.write_text(json.dumps(record), encoding="utf-8")
+            manifest_path = root / "manifest.json"
+            code, _, stderr = self.invoke([
+                "compile", str(effective), "--scope", "customer platform account operations",
+                "--entry-point", "repository-development", "--output", str(manifest_path),
+            ])
+            self.assertEqual(code, 0, stderr)
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            gates = [item for item in manifest["elements"] if item["element_type"] == "control-gate"]
+            self.assertEqual(gates[0]["properties"], {"isee_check": "./scripts/unit-tests"})
+            self.assertEqual([item["path"] for item in manifest["artifacts"]], ["scripts/unit-tests"])
+            self.assertEqual(manifest["evidence_requirements"][0]["requirement_id"], "unit-tests-assessment")
+
+            code, _, stderr = self.scaffold(root, "true")
+            self.assertEqual(code, 2)
+            self.assertIn("refusing to overwrite", stderr)
+
+    def test_new_gate_script_reports_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            code, _, stderr = self.scaffold(root, f"{sys.executable} -c 'raise SystemExit(3)'")
+            self.assertEqual(code, 0, stderr)
+            process = subprocess.run(
+                [str(root / "scripts/unit-tests")], cwd=root, capture_output=True, text=True, check=False
+            )
+            self.assertNotEqual(process.returncode, 0)
+            report = json.loads(process.stdout)
+            self.assertIs(report["passed"], False)
+            self.assertEqual(report["exit_code"], 3)
+
+    def test_new_rejects_shell_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            code, _, stderr = self.scaffold(root, "make test && rm -rf build")
+            self.assertEqual(code, 2)
+            self.assertIn("shell-free", stderr)
+            self.assertFalse((root / "scripts/unit-tests").exists())
+
+    def test_activate_makes_draft_effective(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            code, _, stderr = self.scaffold(root, "true")
+            self.assertEqual(code, 0, stderr)
+            output = root / "structures/STR-CUSTOMER-PLATFORM.v1.json"
+            code, stdout, stderr = self.invoke(["activate", "--target", str(root / "draft.json"), "--output", str(output)])
+            self.assertEqual(code, 0, stderr)
+            result = json.loads(stdout)
+            record = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "effective")
+            self.assertIsNotNone(record["lifecycle"]["effective_from"])
+            self.assertEqual(result["fingerprint"], record["integrity"]["record_fingerprint"])
+            self.assertEqual(result["fingerprint"], cli.fingerprint(record))
+            code, _, stderr = self.invoke(["activate", "--target", str(root / "draft.json"), "--output", str(output)])
+            self.assertEqual(code, 2)
+            self.assertIn("refusing to overwrite", stderr)
+            code, _, stderr = self.invoke(["activate", "--target", str(output), "--output", str(root / "again.json")])
+            self.assertEqual(code, 2)
+            self.assertIn("only draft", stderr)
 
 
 if __name__ == "__main__":

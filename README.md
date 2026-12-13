@@ -59,7 +59,21 @@ asrp compile .github/structures \
   --scope "production deployments" \
   --entry-point production-deployment \
   --output .github/isee/execution-manifest.json
+asrp new --structure-id STR-CUSTOMER-PLATFORM \
+  --title "Customer platform repository development" \
+  --scope "customer platform account operations" \
+  --owner "Customer Platform team" \
+  --gate unit-tests --gate-command "python3 -m unittest discover -s tests" \
+  --output .github/structure-drafts/STR-CUSTOMER-PLATFORM.draft.json
+asrp activate --target .github/structure-drafts/STR-CUSTOMER-PLATFORM.draft.json \
+  --output .github/structures/STR-CUSTOMER-PLATFORM.v1.json
 ```
+
+`asrp new` scaffolds a draft Structure with a blocking, digest-pinned gate
+script that `isee run` can execute, creating the script from a shell-free
+`--gate-command` when missing. `asrp activate` is the human step that makes a
+reviewed draft effective with a fingerprint. See
+[Recording Structure](docs/RECORDING_STRUCTURE.md).
 
 The execution manifest carries exact ADRP Intent and ASRP Structure
 fingerprints, selected elements, gates, artifacts, and Evidence requirements.
@@ -82,7 +96,7 @@ keeps the existing explicit-pin behavior.
 
 ## Status
 
-ASRP `0.2.0` is alpha. Fingerprints provide local integrity but do not prove
+ASRP `0.2.1` is alpha. Fingerprints provide local integrity but do not prove
 architecture fitness, policy correctness, ownership consent, or permission to
 execute.
 

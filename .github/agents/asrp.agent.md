@@ -32,7 +32,8 @@ manifest compilation.
 - Use `isee preflight` to bind scoped active ADRP Intent to execution. Pin
   exact fingerprints in Structure only when it implements that exact decision.
 - Reference existing architecture languages and executable artifacts; do not replace them.
-- Draft Structure is inactive.
+- Draft Structure is inactive. Scaffold drafts with `asrp new`; only a human
+  runs `asrp activate`. Never read installed package source to learn formats.
 - A compiled manifest is not approval to execute.
 - Missing or changed artifacts fail verification.
 - Tool failure is explicit and fail-closed.
