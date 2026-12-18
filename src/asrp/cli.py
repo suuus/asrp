@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 RECORD_SCHEMA_VERSION = "ape-structure-record/v1"
 MANIFEST_SCHEMA_VERSION = "isee-execution-manifest/v1"
 ADRP_SCHEMA_VERSION = "ape-decision-record/v1"
@@ -797,6 +797,15 @@ def command_compile(args: argparse.Namespace) -> dict[str, Any]:
     base["manifest_id"] = str(uuid.uuid5(uuid.NAMESPACE_URL, seed))
     base["integrity"]["manifest_fingerprint"] = fingerprint(base)
     validate_manifest(base)
+    from .consumer_verification import ContractError, MEDIA_TYPE, validate_file
+
+    try:
+        root = Path(getattr(args, "artifact_root", ".")).resolve()
+        for artifact in base["artifacts"]:
+            if artifact["media_type"] == MEDIA_TYPE:
+                validate_file(root / artifact["path"], root, base, records)
+    except (ContractError, OSError) as exc:
+        raise StructureError(str(exc)) from exc
     atomic_create(Path(args.output), base)
     return {
         "created": args.output,
@@ -1120,6 +1129,7 @@ def parser() -> argparse.ArgumentParser:
     compile_parser.add_argument("--as-of")
     compile_parser.add_argument("--intent-resolution", help="Include scoped, active ADRP Intent and check exact Structure pins")
     compile_parser.add_argument("--output", required=True)
+    compile_parser.add_argument("--artifact-root", default=".", help="Root for verifying opt-in consumer contract artifacts")
 
     new = commands.add_parser("new", help="scaffold a draft Structure with one blocking ISEE-runnable gate")
     new.add_argument("--structure-id", required=True, help="STR-... identifier")
@@ -1137,6 +1147,12 @@ def parser() -> argparse.ArgumentParser:
     activate = commands.add_parser("activate", help="human step: make a reviewed draft effective")
     activate.add_argument("--target", required=True)
     activate.add_argument("--output", required=True)
+    commands.add_parser("capabilities", help="Report supported opt-in profiles")
+    consumer = commands.add_parser("validate-consumer-contract", help="Validate a pinned, opt-in consumer-verification contract")
+    consumer.add_argument("path")
+    consumer.add_argument("--manifest", required=True)
+    consumer.add_argument("--structures", nargs="+", default=[".github/structures"])
+    consumer.add_argument("--artifact-root", default=".")
     return root
 
 
@@ -1172,6 +1188,15 @@ def main(argv: list[str] | None = None) -> int:
             emit(command_new(args))
         elif args.command == "activate":
             emit(command_activate(args))
+        elif args.command == "capabilities":
+            emit({"profiles": ["isee-consumer-verification/v1"]})
+        elif args.command == "validate-consumer-contract":
+            from .consumer_verification import ContractError, command
+
+            try:
+                emit(command(args))
+            except (ContractError, OSError) as exc:
+                raise StructureError(str(exc)) from exc
         else:
             raise StructureError(f"unsupported command: {args.command}")
     except StructureError as exc:

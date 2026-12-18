@@ -1,0 +1,44 @@
+{
+  "schema_version": "isee-consumer-verification/v1",
+  "contract_id": "CV-EXPORT",
+  "scope": "synthetic consumer verification",
+  "gate_id": "consumer-health",
+  "owner_ref": "owner",
+  "observer_refs": ["observer"],
+  "consumers": [
+    {
+      "consumer_id": "python-export",
+      "element_ref": "python-export",
+      "identity_ref": "python-workload",
+      "executor_refs": ["agent"],
+      "effect_action": "Perform a bounded synthetic export",
+      "activation_artifact_ref": "policy.json",
+      "withdrawal_artifact_ref": null,
+      "targets": ["python-sandbox"],
+      "probe_refs": ["small-export", "large-export", "inactive"]
+    },
+    {
+      "consumer_id": "sqlite-export",
+      "element_ref": "sqlite-export",
+      "identity_ref": "sqlite-workload",
+      "executor_refs": ["agent"],
+      "effect_action": "Perform a bounded synthetic export",
+      "activation_artifact_ref": "policy.json",
+      "withdrawal_artifact_ref": null,
+      "targets": ["sqlite-sandbox"],
+      "probe_refs": ["small-export", "large-export", "inactive"]
+    }
+  ],
+  "probes": [
+    {"probe_id": "small-export", "phase": "activate", "kind": "positive", "artifact_ref": "probes/small.json", "expected_result": "allow", "prior_result": null},
+    {"probe_id": "large-export", "phase": "activate", "kind": "negative", "artifact_ref": "probes/large.json", "expected_result": "deny", "prior_result": "allow"},
+    {"probe_id": "inactive", "phase": "withdraw", "kind": "withdrawal", "artifact_ref": "probes/inactive.json", "expected_result": "inactive", "prior_result": null}
+  ],
+  "timing": {
+    "observation_max_age_seconds": 300,
+    "receipt_deadline_seconds": 30,
+    "withdrawal_deadline_seconds": 30,
+    "clock_skew_seconds": 2,
+    "lease_max_seconds": 30
+  }
+}

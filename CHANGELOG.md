@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.3 - 2026-12-18
+
+- Add the opt-in `isee-consumer-verification/v1` artifact profile, schema and
+  example. Validate actor/consumer references, independent observers, positive,
+  negative and withdrawal coverage, deadlines, selected blocking gates, Evidence
+  obligations and pinned artifacts without changing the core record schemas.
+  Keep incident, adjudication, delegation and retention machinery outside the profile.
+- Document that control adequacy and enforcement remain responsibilities of
+  humans and adopting systems; the example controller is not required infrastructure.
+- Add `asrp capabilities`, `validate-consumer-contract`, and compile-time
+  validation for selected typed consumer contracts, with `--artifact-root`.
+  Ordinary compilation without the profile retains its existing behavior.
+
 ## 0.2.2 - 2026-12-13
 
 - `asrp validate`, `asrp fingerprint` and `asrp inspect` also accept

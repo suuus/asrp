@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/suuus/asrp/schemas/isee-consumer-verification-v1.schema.json",
+  "title": "Opt-in ISEE consumer-verification contract",
+  "description": "ASRP also validates references, independent observers, probe coverage and manifest binding.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "contract_id", "scope", "gate_id", "owner_ref", "observer_refs", "consumers", "probes", "timing"],
+  "properties": {
+    "schema_version": {"const": "isee-consumer-verification/v1"},
+    "contract_id": {"type": "string", "pattern": "^CV-[A-Z0-9][A-Z0-9-]{1,60}$"},
+    "scope": {"$ref": "#/$defs/text"},
+    "gate_id": {"$ref": "#/$defs/text"},
+    "owner_ref": {"$ref": "#/$defs/text"},
+    "observer_refs": {"$ref": "#/$defs/texts"},
+    "consumers": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"$ref": "#/$defs/consumer"}},
+    "probes": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"$ref": "#/$defs/probe"}},
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observation_max_age_seconds", "receipt_deadline_seconds", "withdrawal_deadline_seconds", "clock_skew_seconds", "lease_max_seconds"],
+      "properties": {
+        "observation_max_age_seconds": {"$ref": "#/$defs/seconds"},
+        "receipt_deadline_seconds": {"$ref": "#/$defs/seconds"},
+        "withdrawal_deadline_seconds": {"$ref": "#/$defs/seconds"},
+        "clock_skew_seconds": {"type": "integer", "minimum": 0, "maximum": 604800},
+        "lease_max_seconds": {"$ref": "#/$defs/seconds"}
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "^\\S(?:[\\s\\S]*\\S)?$"},
+    "texts": {"type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+    "seconds": {"type": "integer", "minimum": 1, "maximum": 604800},
+    "consumer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["consumer_id", "element_ref", "identity_ref", "executor_refs", "effect_action", "activation_artifact_ref", "withdrawal_artifact_ref", "targets", "probe_refs"],
+      "properties": {
+        "consumer_id": {"$ref": "#/$defs/text"},
+        "element_ref": {"$ref": "#/$defs/text"},
+        "identity_ref": {"$ref": "#/$defs/text"},
+        "effect_action": {"$ref": "#/$defs/text"},
+        "executor_refs": {"$ref": "#/$defs/texts"},
+        "activation_artifact_ref": {"$ref": "#/$defs/text"},
+        "withdrawal_artifact_ref": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/text"}]},
+        "targets": {"$ref": "#/$defs/texts"},
+        "probe_refs": {"$ref": "#/$defs/texts"}
+      }
+    },
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["probe_id", "phase", "kind", "artifact_ref", "expected_result", "prior_result"],
+      "properties": {
+        "probe_id": {"$ref": "#/$defs/text"},
+        "phase": {"enum": ["activate", "withdraw"]},
+        "kind": {"enum": ["positive", "negative", "withdrawal"]},
+        "artifact_ref": {"$ref": "#/$defs/text"},
+        "expected_result": {"$ref": "#/$defs/text"},
+        "prior_result": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/text"}]}
+      },
+      "allOf": [
+        {"if": {"properties": {"phase": {"const": "activate"}}}, "then": {"properties": {"kind": {"enum": ["positive", "negative"]}}}},
+        {"if": {"properties": {"phase": {"const": "withdraw"}}}, "then": {"properties": {"kind": {"const": "withdrawal"}}}}
+      ]
+    }
+  }
+}

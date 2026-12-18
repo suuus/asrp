@@ -48,6 +48,7 @@ asrp --version
 ## Core commands
 
 ```bash
+asrp capabilities
 asrp validate structure.json
 asrp fingerprint structure.json
 asrp inspect structure.json
@@ -88,6 +89,7 @@ keeps the existing explicit-pin behavior.
 
 ## Documentation
 
+- [Opt-in consumer verification](docs/CONSUMER_VERIFICATION.md)
 - [Standard](docs/STANDARD.md)
 - [Recording Structure](docs/RECORDING_STRUCTURE.md)
 - [Agent integration](docs/AGENT_INTEGRATION.md)
@@ -96,7 +98,7 @@ keeps the existing explicit-pin behavior.
 
 ## Status
 
-ASRP `0.2.1` is alpha. Fingerprints provide local integrity but do not prove
+ASRP `0.2.3` is alpha. Fingerprints provide local integrity but do not prove
 architecture fitness, policy correctness, ownership consent, or permission to
 execute.
 
